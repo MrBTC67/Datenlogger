@@ -19,7 +19,8 @@
   button.an { border-color:var(--temp); color:var(--temp); }
   .reihe { display:flex; gap:8px; margin-bottom:10px; }
   .reihe select, .reihe input { flex:1; min-width:0; }
-  .reihe.zeit button { flex:1; padding:8px 4px; }
+  .reihe.zeit { gap:5px; }
+  .reihe.zeit button { flex:1; padding:8px 2px; font-size:.85rem; white-space:nowrap; }
   #status { border-radius:14px; padding:12px; margin-bottom:10px; text-align:center; font-weight:600; background:var(--card); }
   .kacheln { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
   .kachel, .karte { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:12px; }
@@ -32,6 +33,18 @@
   svg { display:block; width:100%; height:190px; touch-action:pan-y; }
   svg text { fill:var(--muted); font-size:11px; }
   #info { color:var(--muted); font-size:.8rem; text-align:center; }
+  summary { cursor:pointer; font-weight:600; font-size:.95rem; min-height:32px; display:flex; align-items:center; }
+  .eintrag { display:flex; align-items:center; gap:8px; padding:6px 0; border-top:1px solid var(--line); font-size:.85rem; }
+  .eintrag span { flex:1; min-width:0; }
+  .eintrag button { min-width:44px; }
+  .breit { width:100%; margin-top:8px; }
+  .gefahr { border-color:#ef4444; color:#fca5a5; }
+  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:16px; padding:16px; width:min(92vw,420px); }
+  dialog::backdrop { background:rgba(0,0,0,.65); }
+  dialog p { margin:0 0 14px; line-height:1.4; }
+  dialog .reihe { margin:0; }
+  dialog .reihe button { flex:1; }
+  #info { margin-bottom:10px; }
   [hidden] { display:none !important; }
 </style>
 </head>
@@ -58,19 +71,31 @@
       <div class="kachel"><span>Akku</span><b id="wV">–</b><small id="wVm"></small></div>
     </div>
     <div class="reihe zeit">
-      <button data-h="6">6 h</button><button data-h="24">24 h</button><button data-h="72">3 Tage</button><button data-h="0" class="an">Alles</button>
+      <button data-h="1">1 h</button><button data-h="4">4 h</button><button data-h="12">12 h</button><button data-h="24">24 h</button><button data-h="72">3 Tage</button><button data-h="0" class="an">Alles</button>
     </div>
     <div class="karte"><h2>Temperatur und Taupunkt (°C)</h2><div class="legende" id="l1"></div><svg id="g1"></svg></div>
     <div class="karte"><h2>Luftfeuchte (%)</h2><div class="legende" id="l2"></div><svg id="g2"></svg></div>
     <div class="karte"><h2>Akkuspannung (V)</h2><div class="legende" id="l3"></div><svg id="g3"></svg></div>
     <div id="info"></div>
+    <details class="karte" id="loeschen" hidden>
+      <summary>🗑️ Einträge löschen</summary>
+      <div id="liste"></div>
+      <button class="breit" id="mehr">Ältere anzeigen</button>
+      <button class="breit gefahr" id="reiheWeg">Ganze Messreihe löschen</button>
+    </details>
   </div>
 </main>
+
+<dialog id="frage">
+  <p id="frageText"></p>
+  <div class="reihe"><button type="button" id="nein" autofocus>Abbrechen</button><button type="button" id="ja" class="gefahr">Löschen</button></div>
+</dialog>
 
 <script>
 // Fest eingetragen, damit die Seite ohne Eingabe sofort Daten zeigt.
 const FIREBASE_URL = "https://wetterdaten-98f0f-default-rtdb.europe-west1.firebasedatabase.app/";
 const PFAD = "Datenlogger";
+const DARF_LOESCHEN = true;         // false blendet das Löschen aus
 const INTERVALL = 600000;           // wie der Logger: alle 10 Minuten
 const LUECKE = 25 * 60000;          // ab dieser Pause wird die Linie unterbrochen
 const $ = id => document.getElementById(id);
@@ -107,6 +132,7 @@ function tempFarbe(t) {
 
 let basis = FIREBASE_URL || speicher("datenloggerUrl") || "";
 let daten = [], stunden = 0, geladenUm = 0, anfrage = 0;
+let datenReihe = "", listenLaenge = 20;   // Reihe, zu der "daten" gehört
 
 function speicher(k, v) {
   try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
@@ -139,17 +165,24 @@ async function laden() {
     const liste = await hole(PFAD + ".json?shallow=true");
     if (nr !== anfrage) return;
     const namen = Object.keys(liste || {}).sort((a, b) => (a === "offline") - (b === "offline") || b.localeCompare(a));
-    if (!namen.length) { daten = []; $("status").textContent = "Noch keine Messdaten vorhanden"; zeigen(); return; }
     const wahl = $("sitzung");
+    if (!namen.length) {
+      daten = []; datenReihe = ""; wahl.replaceChildren(); zeigen();
+      $("status").textContent = "Noch keine Messdaten vorhanden"; $("status").style.background = "";
+      $("info").textContent = "";
+      return;
+    }
     // Stand man auf der neuesten Reihe, folgt die Auswahl einer neu gestarteten.
     const alt = wahl.selectedIndex > 0 ? wahl.value : "";
     wahl.replaceChildren(...namen.map(n => new Option(sitzungsName(n), n)));
     if (namen.includes(alt)) wahl.value = alt;
-    const roh = await hole(PFAD + "/" + encodeURIComponent(wahl.value) + ".json");
+    const reihe = wahl.value;
+    const roh = await hole(PFAD + "/" + encodeURIComponent(reihe) + ".json");
     if (nr !== anfrage) return;
+    datenReihe = reihe;
     daten = Object.entries(roh || {})
       .filter(([, m]) => m && Number.isFinite(m.t) && Number.isFinite(m.h))
-      .map(([k, m]) => ({ zeit: keyZeit(k), t: m.t, h: m.h, tau: m.t - m.d, d: m.d, v: m.v, s: m.s }))
+      .map(([k, m]) => ({ key: k, zeit: keyZeit(k),t: m.t, h: m.h, tau: m.t - m.d, d: m.d, v: m.v, s: m.s }))
       .sort((a, b) => a.zeit - b.zeit);
     zeigen();
     $("info").textContent = `${daten.length} ${daten.length === 1 ? "Messung" : "Messungen"} · geladen ${datum(geladenUm, { hour: "2-digit", minute: "2-digit" })} Uhr`;
@@ -176,12 +209,60 @@ function zeigen() {
     $(id + "m").textContent = w.length ? `min ${zahl(Math.min(...w), n)} · max ${zahl(Math.max(...w), n)}` : "";
   };
   kachel("wT", "t", "°C", 1); kachel("wH", "h", "%", 0); kachel("wD", "tau", "°C", 1); kachel("wV", "v", "V", 2);
-  if (letzte) $("wDm").textContent = "Abstand zur Temperatur " + zahl(letzte.d, 1) + " °C";
+  $("wDm").textContent = letzte ? "Abstand zur Temperatur " + zahl(letzte.d, 1) + " °C" : "";
+  zeigeListe();
   $("wT").style.color = letzte ? tempFarbe(letzte.t) : "";
   $("wD").style.color = letzte && Number.isFinite(letzte.tau) ? tempFarbe(letzte.tau) : "";
   diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt (gestrichelt)", "--dew", 1, "°C"]], 2);
   diagramm("g2", "l2", sicht, [["h", "Feuchte", "--hum", 0, "%"]], 10);
   diagramm("g3", "l3", sicht, [["v", "Akku", "--bat", 2, "V"]], 0.2);
+}
+
+// Einträge löschen: neueste zuerst, jeder Eintrag einzeln oder die ganze Reihe.
+function zeigeListe() {
+  $("loeschen").hidden = !DARF_LOESCHEN || !daten.length;
+  const reihe = datenReihe;
+  $("liste").replaceChildren(...daten.slice(-listenLaenge).reverse().map(m => {
+    const zeile = document.createElement("div"), text = document.createElement("span"), knopf = document.createElement("button");
+    const beschreibung = `${kurz(m.zeit)} · ${zahl(m.t, 1)} °C · ${zahl(m.h, 0)} %`;
+    zeile.className = "eintrag";
+    text.textContent = beschreibung;
+    knopf.textContent = "🗑️";
+    knopf.setAttribute("aria-label", "Eintrag " + beschreibung + " löschen");
+    knopf.onclick = () => loesche([reihe, m.key], `Diesen Eintrag endgültig löschen?\n${beschreibung}`);
+    zeile.append(text, knopf);
+    return zeile;
+  }));
+  $("mehr").hidden = daten.length <= listenLaenge;
+}
+
+function bestaetige(text) {
+  const d = $("frage");
+  $("frageText").textContent = text;
+  $("frageText").style.whiteSpace = "pre-line";
+  // Die Knöpfe antworten direkt; jede neue Frage ersetzt die alte, so kann kein früheres "Ja" nachwirken.
+  return new Promise(fertig => {
+    const antwort = ja => { d.close(); fertig(ja); };
+    $("ja").onclick = () => antwort(true);
+    $("nein").onclick = () => antwort(false);
+    d.oncancel = () => fertig(false);   // Esc- oder Zurück-Taste
+    d.showModal();
+  });
+}
+
+async function loesche(teile, text) {
+  // Nie ohne vollständigen Pfad löschen, sonst träfe es eine ganze Ebene darüber.
+  if (!DARF_LOESCHEN || !teile.every(Boolean)) return;
+  if (!await bestaetige(text)) return;
+  $("info").textContent = "Lösche …";
+  try {
+    const pfad = [PFAD, ...teile].map(encodeURIComponent).join("/") + ".json";
+    const r = await fetch(basis.replace(/\/+$/, "") + "/" + pfad, { method: "DELETE" });
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "Die Datenbank erlaubt das Löschen nicht" : "Firebase HTTP " + r.status);
+    await laden();
+  } catch (e) {
+    $("info").textContent = "Löschen fehlgeschlagen: " + e.message;
+  }
 }
 
 function diagramm(svgId, legId, werte, reihen, minSpanne) {
@@ -251,7 +332,10 @@ $("einrichten").onsubmit = e => {
   start();
 };
 $("neu").onclick = laden;
-$("sitzung").onchange = () => { daten = []; laden(); };
+$("sitzung").onchange = () => { daten = []; listenLaenge = 20; zeigeListe(); laden(); };
+$("mehr").onclick = () => { listenLaenge += 50; zeigeListe(); };
+$("reiheWeg").onclick = () => loesche([datenReihe],
+  `Die ganze Messreihe „${sitzungsName(datenReihe)}“ mit ${daten.length} ${daten.length === 1 ? "Messung" : "Messungen"} endgültig löschen?\nDas lässt sich nicht rückgängig machen.`);
 document.querySelectorAll("[data-h]").forEach(k => k.onclick = () => {
   stunden = Number(k.dataset.h);
   document.querySelectorAll("[data-h]").forEach(o => o.classList.toggle("an", o === k));
