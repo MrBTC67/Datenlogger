@@ -35,9 +35,17 @@
   #info { color:var(--muted); font-size:.8rem; text-align:center; }
   summary { cursor:pointer; font-weight:600; font-size:.95rem; min-height:32px; display:flex; align-items:center; }
   .eintrag { display:flex; align-items:center; gap:8px; padding:6px 0; border-top:1px solid var(--line); font-size:.85rem; }
-  .eintrag span { flex:1; min-width:0; }
+  .eintrag label { flex:1; min-width:0; display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer; }
+  .eintrag input { width:22px; height:22px; min-height:0; margin:0; flex:none; accent-color:var(--temp); }
   .eintrag button { min-width:44px; }
+  button:disabled { opacity:.45; cursor:default; }
   .breit { width:100%; margin-top:8px; }
+  #loeschen { padding:0 12px; border-radius:12px; }
+  #loeschen summary { min-height:42px; font-weight:400; font-size:1rem; }
+  #loeschen summary::after { content:"▾"; margin-left:auto; color:var(--muted); }
+  #loeschen[open] { padding-bottom:6px; }
+  #loeschen[open] summary::after { content:"▴"; }
+  #liste { max-height:50vh; overflow-y:auto; margin-top:8px; }
   .gefahr { border-color:#ef4444; color:#fca5a5; }
   dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:16px; padding:16px; width:min(92vw,420px); }
   dialog::backdrop { background:rgba(0,0,0,.65); }
@@ -60,9 +68,15 @@
 
   <div id="seite" hidden>
     <div class="reihe">
-      <select id="sitzung" aria-label="Messreihe"></select>
+      <select id="sitzung" aria-label="Datei öffnen"></select>
       <button id="neu" aria-label="Neu laden">↻</button>
     </div>
+    <details class="karte" id="loeschen" hidden>
+      <summary>🗑️ Dateien löschen</summary>
+      <button class="breit" id="alleWahl">Alle auswählen</button>
+      <button class="breit gefahr" id="wahlWeg" disabled>Ausgewählte löschen (0)</button>
+      <div id="liste"></div>
+    </details>
     <div id="status">Lade …</div>
     <div class="kacheln">
       <div class="kachel"><span>Temperatur</span><b id="wT">–</b><small id="wTm"></small></div>
@@ -77,12 +91,6 @@
     <div class="karte"><h2>Luftfeuchte (%)</h2><div class="legende" id="l2"></div><svg id="g2"></svg></div>
     <div class="karte"><h2>Akkuspannung (V)</h2><div class="legende" id="l3"></div><svg id="g3"></svg></div>
     <div id="info"></div>
-    <details class="karte" id="loeschen" hidden>
-      <summary>🗑️ Einträge löschen</summary>
-      <div id="liste"></div>
-      <button class="breit" id="mehr">Ältere anzeigen</button>
-      <button class="breit gefahr" id="reiheWeg">Ganze Messreihe löschen</button>
-    </details>
   </div>
 </main>
 
@@ -132,7 +140,8 @@ function tempFarbe(t) {
 
 let basis = FIREBASE_URL || speicher("datenloggerUrl") || "";
 let daten = [], stunden = 0, geladenUm = 0, anfrage = 0;
-let datenReihe = "", listenLaenge = 20;   // Reihe, zu der "daten" gehört
+let reihen = [];                          // alle Messreihen ("Dateien") in der Datenbank
+const auswahl = new Set();                // angehakte Messreihen
 
 function speicher(k, v) {
   try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
@@ -166,23 +175,24 @@ async function laden() {
     if (nr !== anfrage) return;
     const namen = Object.keys(liste || {}).sort((a, b) => (a === "offline") - (b === "offline") || b.localeCompare(a));
     const wahl = $("sitzung");
+    reihen = namen;
+    zeigeListe();
     if (!namen.length) {
-      daten = []; datenReihe = ""; wahl.replaceChildren(); zeigen();
+      daten = []; wahl.replaceChildren(); zeigen();
       $("status").textContent = "Noch keine Messdaten vorhanden"; $("status").style.background = "";
       $("info").textContent = "";
       return;
     }
     // Stand man auf der neuesten Reihe, folgt die Auswahl einer neu gestarteten.
     const alt = wahl.selectedIndex > 0 ? wahl.value : "";
-    wahl.replaceChildren(...namen.map(n => new Option(sitzungsName(n), n)));
+    wahl.replaceChildren(...namen.map(n => new Option("📂 " + sitzungsName(n), n)));
     if (namen.includes(alt)) wahl.value = alt;
     const reihe = wahl.value;
     const roh = await hole(PFAD + "/" + encodeURIComponent(reihe) + ".json");
     if (nr !== anfrage) return;
-    datenReihe = reihe;
     daten = Object.entries(roh || {})
       .filter(([, m]) => m && Number.isFinite(m.t) && Number.isFinite(m.h))
-      .map(([k, m]) => ({ key: k, zeit: keyZeit(k),t: m.t, h: m.h, tau: m.t - m.d, d: m.d, v: m.v, s: m.s }))
+      .map(([k, m]) => ({ zeit: keyZeit(k), t: m.t, h: m.h, tau: m.t - m.d, d: m.d, v: m.v, s: m.s }))
       .sort((a, b) => a.zeit - b.zeit);
     zeigen();
     $("info").textContent = `${daten.length} ${daten.length === 1 ? "Messung" : "Messungen"} · geladen ${datum(geladenUm, { hour: "2-digit", minute: "2-digit" })} Uhr`;
@@ -210,7 +220,6 @@ function zeigen() {
   };
   kachel("wT", "t", "°C", 1); kachel("wH", "h", "%", 0); kachel("wD", "tau", "°C", 1); kachel("wV", "v", "V", 2);
   $("wDm").textContent = letzte ? "Abstand zur Temperatur " + zahl(letzte.d, 1) + " °C" : "";
-  zeigeListe();
   $("wT").style.color = letzte ? tempFarbe(letzte.t) : "";
   $("wD").style.color = letzte && Number.isFinite(letzte.tau) ? tempFarbe(letzte.tau) : "";
   diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt (gestrichelt)", "--dew", 1, "°C"]], 2);
@@ -218,22 +227,31 @@ function zeigen() {
   diagramm("g3", "l3", sicht, [["v", "Akku", "--bat", 2, "V"]], 0.2);
 }
 
-// Einträge löschen: neueste zuerst, jeder Eintrag einzeln oder die ganze Reihe.
+// Dateien löschen: jede Messreihe einzeln oder mehrere per Häkchen.
 function zeigeListe() {
-  $("loeschen").hidden = !DARF_LOESCHEN || !daten.length;
-  const reihe = datenReihe;
-  $("liste").replaceChildren(...daten.slice(-listenLaenge).reverse().map(m => {
-    const zeile = document.createElement("div"), text = document.createElement("span"), knopf = document.createElement("button");
-    const beschreibung = `${kurz(m.zeit)} · ${zahl(m.t, 1)} °C · ${zahl(m.h, 0)} %`;
+  $("loeschen").hidden = !DARF_LOESCHEN || !reihen.length;
+  // Häkchen überleben das Neuladen; was es nicht mehr gibt, fällt heraus.
+  auswahl.forEach(n => { if (!reihen.includes(n)) auswahl.delete(n); });
+  $("liste").replaceChildren(...reihen.map(n => {
+    const zeile = document.createElement("div"), feld = document.createElement("label"), haken = document.createElement("input"), knopf = document.createElement("button");
     zeile.className = "eintrag";
-    text.textContent = beschreibung;
+    haken.type = "checkbox";
+    haken.checked = auswahl.has(n);
+    haken.onchange = () => { haken.checked ? auswahl.add(n) : auswahl.delete(n); zeigeWahl(); };
+    feld.append(haken, sitzungsName(n));
     knopf.textContent = "🗑️";
-    knopf.setAttribute("aria-label", "Eintrag " + beschreibung + " löschen");
-    knopf.onclick = () => loesche([reihe, m.key], `Diesen Eintrag endgültig löschen?\n${beschreibung}`);
-    zeile.append(text, knopf);
+    knopf.setAttribute("aria-label", sitzungsName(n) + " löschen");
+    knopf.onclick = () => loesche([n], `Diese Datei mit allen Messungen endgültig löschen?\n${sitzungsName(n)}`);
+    zeile.append(feld, knopf);
     return zeile;
   }));
-  $("mehr").hidden = daten.length <= listenLaenge;
+  zeigeWahl();
+}
+
+function zeigeWahl() {
+  $("wahlWeg").textContent = `Ausgewählte löschen (${auswahl.size})`;
+  $("wahlWeg").disabled = !auswahl.size;
+  $("alleWahl").textContent = reihen.length && reihen.every(n => auswahl.has(n)) ? "Auswahl aufheben" : "Alle auswählen";
 }
 
 function bestaetige(text) {
@@ -250,14 +268,20 @@ function bestaetige(text) {
   });
 }
 
-async function loesche(teile, text) {
-  // Nie ohne vollständigen Pfad löschen, sonst träfe es eine ganze Ebene darüber.
-  if (!DARF_LOESCHEN || !teile.every(Boolean)) return;
+// Ohne "namen" wird der Pfad gelöscht, mit "namen" nur diese Messreihen darunter.
+async function loesche(teile, text, namen) {
+  // Nie ohne Namen löschen, sonst träfe es die ganze Ebene darüber.
+  const ziele = namen || teile;
+  if (!DARF_LOESCHEN || !ziele.length || !ziele.every(Boolean)) return;
   if (!await bestaetige(text)) return;
   $("info").textContent = "Lösche …";
   try {
     const pfad = [PFAD, ...teile].map(encodeURIComponent).join("/") + ".json";
-    const r = await fetch(basis.replace(/\/+$/, "") + "/" + pfad, { method: "DELETE" });
+    // PATCH mit null-Werten entfernt mehrere Messreihen in einer einzigen Anfrage.
+    const anfrageArt = namen
+      ? { method: "PATCH", body: JSON.stringify(Object.fromEntries(namen.map(n => [n, null]))) }
+      : { method: "DELETE" };
+    const r = await fetch(basis.replace(/\/+$/, "") + "/" + pfad, anfrageArt);
     if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "Die Datenbank erlaubt das Löschen nicht" : "Firebase HTTP " + r.status);
     await laden();
   } catch (e) {
@@ -332,10 +356,17 @@ $("einrichten").onsubmit = e => {
   start();
 };
 $("neu").onclick = laden;
-$("sitzung").onchange = () => { daten = []; listenLaenge = 20; zeigeListe(); laden(); };
-$("mehr").onclick = () => { listenLaenge += 50; zeigeListe(); };
-$("reiheWeg").onclick = () => loesche([datenReihe],
-  `Die ganze Messreihe „${sitzungsName(datenReihe)}“ mit ${daten.length} ${daten.length === 1 ? "Messung" : "Messungen"} endgültig löschen?\nDas lässt sich nicht rückgängig machen.`);
+$("sitzung").onchange = () => { daten = []; laden(); };
+$("alleWahl").onclick = () => {
+  const alle = reihen.every(n => auswahl.has(n));
+  reihen.forEach(n => alle ? auswahl.delete(n) : auswahl.add(n));
+  zeigeListe();
+};
+$("wahlWeg").onclick = () => {
+  const gewaehlt = reihen.filter(n => auswahl.has(n));
+  const beispiele = gewaehlt.slice(0, 5).map(sitzungsName).join("\n") + (gewaehlt.length > 5 ? `\n… und ${gewaehlt.length - 5} weitere` : "");
+  loesche([], `${gewaehlt.length === 1 ? "1 ausgewählte Datei" : gewaehlt.length + " ausgewählte Dateien"} mit allen Messungen endgültig löschen?\n${beispiele}`, gewaehlt);
+};
 document.querySelectorAll("[data-h]").forEach(k => k.onclick = () => {
   stunden = Number(k.dataset.h);
   document.querySelectorAll("[data-h]").forEach(o => o.classList.toggle("an", o === k));
