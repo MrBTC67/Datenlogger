@@ -4,7 +4,7 @@ ESP32 mit SHT3x misst alle 10 Minuten Temperatur, Luftfeuchte, Taupunktabstand u
 
 **Handy-Seite:** https://mrbtc67.github.io/Datenlogger/
 
-Beim ersten Öffnen die Adresse der eigenen Datenbank eintragen; sie wird nur auf diesem Gerät gespeichert.
+Die Seite zeigt die Messdaten ohne Eingabe an.
 
 ## Dateien
 
