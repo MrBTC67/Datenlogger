@@ -82,6 +82,29 @@ const STATUS = {
   REIF:  ["🧊 Reifgefahr", "#5b21b6"]
 };
 
+// Farbskala: Temperatur in °C -> Farbe, dazwischen wird stufenlos gemischt.
+const SKALA = [
+  [-10, "#a855f7"],   // violett: strenger Frost
+  [  0, "#3b82f6"],   // blau
+  [  6, "#22d3ee"],   // türkis
+  [ 12, "#22c55e"],   // grün
+  [ 18, "#facc15"],   // gelb
+  [ 24, "#fb923c"],   // orange
+  [ 30, "#ef4444"],   // rot
+  [ 38, "#d946ef"]    // violett: extreme Hitze
+];
+function tempFarbe(t) {
+  if (t <= SKALA[0][0]) return SKALA[0][1];
+  for (let i = 1; i < SKALA.length; i++) {
+    const [bis, f2] = SKALA[i], [von, f1] = SKALA[i - 1];
+    if (t > bis) continue;
+    const a = (t - von) / (bis - von);
+    const teil = (f, n) => parseInt(f.slice(n, n + 2), 16);
+    return "rgb(" + [1, 3, 5].map(n => Math.round(teil(f1, n) + (teil(f2, n) - teil(f1, n)) * a)).join(",") + ")";
+  }
+  return SKALA[SKALA.length - 1][1];
+}
+
 let basis = FIREBASE_URL || speicher("datenloggerUrl") || "";
 let daten = [], stunden = 0, geladenUm = 0, anfrage = 0;
 
@@ -154,7 +177,9 @@ function zeigen() {
   };
   kachel("wT", "t", "°C", 1); kachel("wH", "h", "%", 0); kachel("wD", "tau", "°C", 1); kachel("wV", "v", "V", 2);
   if (letzte) $("wDm").textContent = "Abstand zur Temperatur " + zahl(letzte.d, 1) + " °C";
-  diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt", "--dew", 1, "°C"]], 2);
+  $("wT").style.color = letzte ? tempFarbe(letzte.t) : "";
+  $("wD").style.color = letzte && Number.isFinite(letzte.tau) ? tempFarbe(letzte.tau) : "";
+  diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt (gestrichelt)", "--dew", 1, "°C"]], 2);
   diagramm("g2", "l2", sicht, [["h", "Feuchte", "--hum", 0, "%"]], 10);
   diagramm("g3", "l3", sicht, [["v", "Akku", "--bat", 2, "V"]], 0.2);
 }
@@ -164,7 +189,9 @@ function diagramm(svgId, legId, werte, reihen, minSpanne) {
   const b = svg.clientWidth || 320, h = 190, links = 38, rechts = 8, oben = 8, unten = 22;
   svg.setAttribute("viewBox", `0 0 ${b} ${h}`);
   const alle = werte.flatMap(m => reihen.map(r => m[r[0]])).filter(Number.isFinite);
-  const titel = m => reihen.map(r => `<span style="color:var(${r[2]})">● ${r[1]}${m && Number.isFinite(m[r[0]]) ? " " + zahl(m[r[0]], r[3]) + " " + r[4] : ""}</span>`).join(" &nbsp; ");
+  const istTemp = key => key === "t" || key === "tau";
+  const legFarbe = (m, r) => !istTemp(r[0]) ? `var(${r[2]})` : m && Number.isFinite(m[r[0]]) ? tempFarbe(m[r[0]]) : "var(--text)";
+  const titel = m => reihen.map(r => `<span style="color:${legFarbe(m, r)}">${r[0] === "tau" ? "┄" : "●"} ${r[1]}${m && Number.isFinite(m[r[0]]) ? " " + zahl(m[r[0]], r[3]) + " " + r[4] : ""}</span>`).join(" &nbsp; ");
   leg.innerHTML = titel(null);
   if (!alle.length) { svg.innerHTML = `<text x="${b / 2}" y="${h / 2}" text-anchor="middle">Keine Werte</text>`; svg.onpointerdown = svg.onpointermove = null; return; }
   let min = Math.min(...alle), max = Math.max(...alle);
@@ -189,7 +216,16 @@ function diagramm(svgId, legId, werte, reihen, minSpanne) {
       pfad += "h0.01";
       vor = m.zeit;
     }
-    s += `<path d="${pfad}" fill="none" stroke="var(${farbe})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    let strich = `var(${farbe})`;
+    if (istTemp(key)) {
+      // Senkrechter Verlauf entlang der Temperaturachse: jede Höhe bekommt ihre Farbe.
+      const unterste = SKALA[0][0], oberste = SKALA[SKALA.length - 1][0];
+      const stufen = SKALA.slice().reverse().map(([t, f]) => `<stop offset="${(oberste - t) / (oberste - unterste)}" stop-color="${f}"/>`).join("");
+      s += `<linearGradient id="verlauf-${key}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(oberste)}" y2="${y(unterste)}">${stufen}</linearGradient>`;
+      strich = `url(#verlauf-${key})`;
+    }
+    const art = key === "tau" ? 'stroke-width="1.5" stroke-dasharray="1 4" opacity=".85"' : 'stroke-width="2.5"';
+    s += `<path d="${pfad}" fill="none" stroke="${strich}" ${art} stroke-linejoin="round" stroke-linecap="round"/>`;
   }
   s += `<line class="zeiger" y1="${oben}" y2="${h - unten}" stroke="var(--text)" opacity="0"/>`;
   svg.innerHTML = s;
