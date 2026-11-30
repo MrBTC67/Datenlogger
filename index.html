@@ -12,7 +12,9 @@
   body { margin:0; padding:12px; background:var(--bg); color:var(--text);
          font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
   main { max-width:760px; margin:auto; }
-  h1 { font-size:1.3rem; margin:4px 0 12px; }
+  h1 { font-size:1.3rem; margin:4px 0 12px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+  #online { font-size:.8rem; font-weight:600; padding:4px 10px; border-radius:999px; background:#334155; color:var(--muted); }
+  #online.an { background:#14532d; color:#bbf7d0; }
   select, button, input { font:inherit; color:var(--text); background:var(--card);
          border:1px solid var(--line); border-radius:12px; padding:10px 12px; min-height:44px; }
   button { cursor:pointer; }
@@ -58,7 +60,7 @@
 </head>
 <body>
 <main>
-  <h1>🌡️ Datenlogger</h1>
+  <h1>🌡️ Datenlogger <span id="online" hidden></span></h1>
 
   <form id="einrichten" class="karte" hidden>
     <h2>Datenbank-Adresse eintragen</h2>
@@ -77,7 +79,7 @@
       <button class="breit gefahr" id="wahlWeg" disabled>Ausgewählte löschen (0)</button>
       <div id="liste"></div>
     </details>
-    <div id="status">Lade …</div>
+    <div id="status" hidden></div>
     <div class="kacheln">
       <div class="kachel"><span>Temperatur</span><b id="wT">–</b><small id="wTm"></small></div>
       <div class="kachel"><span>Luftfeuchte</span><b id="wH">–</b><small id="wHm"></small></div>
@@ -108,7 +110,6 @@ const INTERVALL = 600000;           // wie der Logger: alle 10 Minuten
 const LUECKE = 25 * 60000;          // ab dieser Pause wird die Linie unterbrochen
 const $ = id => document.getElementById(id);
 const STATUS = {
-  OK:    ["✅ Alles in Ordnung", "#14532d"],
   WARN:  ["⚠️ Taupunkt nahe – Optik beobachten", "#92400e"],
   ALARM: ["🚨 Taualarm – Optik kann beschlagen", "#991b1b"],
   FROST: ["❄️ Frostwarnung", "#1e40af"],
@@ -142,6 +143,8 @@ let basis = FIREBASE_URL || speicher("datenloggerUrl") || "";
 let daten = [], stunden = 0, geladenUm = 0, anfrage = 0;
 let reihen = [];                          // alle Messreihen ("Dateien") in der Datenbank
 const auswahl = new Set();                // angehakte Messreihen
+let aktuell = null, hinweis = "";         // jüngste Messung des Loggers, Meldung bei Problemen
+let geladen = false;                      // erst danach "online/offline" anzeigen
 
 function speicher(k, v) {
   try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
@@ -178,8 +181,7 @@ async function laden() {
     reihen = namen;
     zeigeListe();
     if (!namen.length) {
-      daten = []; wahl.replaceChildren(); zeigen();
-      $("status").textContent = "Noch keine Messdaten vorhanden"; $("status").style.background = "";
+      daten = []; aktuell = null; hinweis = "Noch keine Messdaten vorhanden"; geladen = true; wahl.replaceChildren(); zeigen();
       $("info").textContent = "";
       return;
     }
@@ -190,6 +192,12 @@ async function laden() {
     const reihe = wahl.value;
     const roh = await hole(PFAD + "/" + encodeURIComponent(reihe) + ".json");
     if (nr !== anfrage) return;
+    // "Online" richtet sich nach der neuesten Messreihe, auch wenn eine ältere geöffnet ist.
+    const juengste = reihe === namen[0] ? roh : await hole(PFAD + "/" + encodeURIComponent(namen[0]) + '.json?orderBy="$key"&limitToLast=1');
+    if (nr !== anfrage) return;
+    const schluessel = Object.keys(juengste || {}).sort().pop();
+    aktuell = schluessel ? { zeit: keyZeit(schluessel), s: juengste[schluessel].s } : null;
+    hinweis = ""; geladen = true;
     daten = Object.entries(roh || {})
       .filter(([, m]) => m && Number.isFinite(m.t) && Number.isFinite(m.h))
       .map(([k, m]) => ({ zeit: keyZeit(k), t: m.t, h: m.h, tau: m.t - m.d, d: m.d, v: m.v, s: m.s }))
@@ -199,19 +207,15 @@ async function laden() {
   } catch (e) {
     if (nr !== anfrage) return;
     $("info").textContent = "Fehler beim Laden: " + e.message;
-    if (!daten.length) $("status").textContent = "Keine Verbindung zur Datenbank";
+    if (!daten.length) hinweis = "Keine Verbindung zur Datenbank";
+    zeigeStatus();
   }
 }
 
 function zeigen() {
   const letzte = daten[daten.length - 1];
   const sicht = !letzte || !stunden ? daten : daten.filter(m => m.zeit >= letzte.zeit - stunden * 3600000);
-  if (letzte) {
-    const [text, farbe] = STATUS[letzte.s] || [String(letzte.s), "#334155"];
-    const alt = Date.now() - letzte.zeit > LUECKE;
-    $("status").textContent = (alt ? "Letzter Stand: " : "") + text + " · " + kurz(letzte.zeit);
-    $("status").style.background = alt ? "#334155" : farbe;
-  }
+  zeigeStatus();
   const kachel = (id, key, einheit, n) => {
     const w = sicht.map(m => m[key]).filter(Number.isFinite);
     const jetzt = letzte && letzte[key];
@@ -225,6 +229,19 @@ function zeigen() {
   diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt (gestrichelt)", "--dew", 1, "°C"]], 2);
   diagramm("g2", "l2", sicht, [["h", "Feuchte", "--hum", 0, "%"]], 10);
   diagramm("g3", "l3", sicht, [["v", "Akku", "--bat", 2, "V"]], 0.2);
+}
+
+// Neben dem Titel: läuft die Messung? Das Feld darunter erscheint nur bei Warnungen oder Problemen.
+function zeigeStatus() {
+  const online = !!aktuell && Date.now() - aktuell.zeit < LUECKE;
+  $("online").hidden = !geladen;
+  $("online").textContent = online ? "● Messung online" : "● Messung offline";
+  $("online").classList.toggle("an", online);
+  const warnung = online && aktuell.s !== "OK" ? STATUS[aktuell.s] || [String(aktuell.s), "#334155"] : null;
+  const [text, farbe] = hinweis ? [hinweis, "#334155"] : warnung || ["", ""];
+  $("status").hidden = !text;
+  $("status").textContent = text;
+  $("status").style.background = farbe;
 }
 
 // Dateien löschen: jede Messreihe einzeln oder mehrere per Häkchen.
@@ -374,6 +391,7 @@ document.querySelectorAll("[data-h]").forEach(k => k.onclick = () => {
 });
 window.addEventListener("resize", () => { if (basis) zeigen(); });
 setInterval(() => { if (basis && !document.hidden) laden(); }, INTERVALL);
+setInterval(zeigeStatus, 60000);
 document.addEventListener("visibilitychange", () => { if (basis && !document.hidden && Date.now() - geladenUm > 60000) laden(); });
 start();
 </script>
