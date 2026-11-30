@@ -7,14 +7,21 @@
 <title>Datenlogger</title>
 <style>
   :root { --bg:#0f172a; --card:#1e293b; --text:#f1f5f9; --muted:#94a3b8; --line:rgba(255,255,255,.08);
-          --temp:#26a69a; --dew:#dce775; --hum:#64b5f6; --bat:#ffb74d; }
+          --temp:#26a69a; --dew:#dce775; --hum:#64b5f6; --bat:#ffb74d;
+          --gut:#22c55e; --bat-tief:#ef4444; --bat-hoch:#c084fc; --trocken:#fb923c; --nass:#60a5fa;
+          --gefahr:#fca5a5; --aus:#334155; --an-bg:#14532d; --an-text:#bbf7d0; color-scheme:dark; }
+  :root[data-design="hell"] { --bg:#eef2f7; --card:#ffffff; --text:#0f172a; --muted:#526077; --line:rgba(15,23,42,.14);
+          --temp:#0f766e; --dew:#4d7c0f; --hum:#1d4ed8; --bat:#b45309;
+          --gut:#15803d; --bat-tief:#dc2626; --bat-hoch:#7e22ce; --trocken:#c2410c; --nass:#1d4ed8;
+          --gefahr:#b91c1c; --aus:#dbe2ec; --an-bg:#dcfce7; --an-text:#166534; color-scheme:light; }
   * { box-sizing:border-box; }
   body { margin:0; padding:12px; background:var(--bg); color:var(--text);
          font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
   main { max-width:760px; margin:auto; }
   h1 { font-size:1.3rem; margin:4px 0 12px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
-  #online { font-size:.8rem; font-weight:600; padding:4px 10px; border-radius:999px; background:#334155; color:var(--muted); }
-  #online.an { background:#14532d; color:#bbf7d0; }
+  #online { font-size:.8rem; font-weight:600; padding:4px 10px; border-radius:999px; background:var(--aus); color:var(--muted); }
+  #online.an { background:var(--an-bg); color:var(--an-text); }
+  #design { margin-left:auto; min-width:44px; padding:6px 10px; font-size:1.1rem; }
   select, button, input { font:inherit; color:var(--text); background:var(--card);
          border:1px solid var(--line); border-radius:12px; padding:10px 12px; min-height:44px; }
   button { cursor:pointer; }
@@ -23,11 +30,12 @@
   .reihe select, .reihe input { flex:1; min-width:0; }
   .reihe.zeit { gap:5px; }
   .reihe.zeit button { flex:1; padding:8px 2px; font-size:.85rem; white-space:nowrap; }
-  #status { border-radius:14px; padding:12px; margin-bottom:10px; text-align:center; font-weight:600; background:var(--card); }
+  #status { border-radius:14px; padding:12px; margin-bottom:10px; text-align:center; font-weight:600; background:var(--card); color:#fff; }
   .kacheln { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
   .kachel, .karte { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:12px; }
   .kachel span { display:block; color:var(--muted); font-size:.8rem; }
   .kachel b { font-size:1.7rem; }
+  .kachel i { font-style:normal; font-size:1.5rem; font-weight:700; margin-left:8px; color:var(--muted); }
   .kachel small { display:block; color:var(--muted); font-size:.75rem; }
   .karte { margin-bottom:10px; }
   .karte h2 { font-size:.95rem; margin:0 0 4px; }
@@ -48,7 +56,7 @@
   #loeschen[open] { padding-bottom:6px; }
   #loeschen[open] summary::after { content:"▴"; }
   #liste { max-height:50vh; overflow-y:auto; margin-top:8px; }
-  .gefahr { border-color:#ef4444; color:#fca5a5; }
+  .gefahr { border-color:#ef4444; color:var(--gefahr); }
   dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:16px; padding:16px; width:min(92vw,420px); }
   dialog::backdrop { background:rgba(0,0,0,.65); }
   dialog p { margin:0 0 14px; line-height:1.4; }
@@ -60,7 +68,7 @@
 </head>
 <body>
 <main>
-  <h1>🌡️ Datenlogger <span id="online" hidden></span></h1>
+  <h1>🌡️ Datenlogger <span id="online" hidden></span><button type="button" id="design"></button></h1>
 
   <form id="einrichten" class="karte" hidden>
     <h2>Datenbank-Adresse eintragen</h2>
@@ -81,10 +89,10 @@
     </details>
     <div id="status" hidden></div>
     <div class="kacheln">
-      <div class="kachel"><span>Temperatur</span><b id="wT">–</b><small id="wTm"></small></div>
-      <div class="kachel"><span>Luftfeuchte</span><b id="wH">–</b><small id="wHm"></small></div>
-      <div class="kachel"><span>Taupunkt</span><b id="wD">–</b><small id="wDm"></small></div>
-      <div class="kachel"><span>Akku</span><b id="wV">–</b><small id="wVm"></small></div>
+      <div class="kachel"><span>Temperatur</span><b id="wT">–</b><i id="wTp"></i><small id="wTm"></small></div>
+      <div class="kachel"><span>Luftfeuchte</span><b id="wH">–</b><i id="wHp"></i><small id="wHm"></small></div>
+      <div class="kachel"><span>Taupunkt</span><b id="wD">–</b><i id="wDp"></i><small id="wDm"></small></div>
+      <div class="kachel"><span>Akku</span><b id="wV">–</b><i id="wVp"></i><small id="wVm"></small></div>
     </div>
     <div class="reihe zeit">
       <button data-h="1">1 h</button><button data-h="4">4 h</button><button data-h="12">12 h</button><button data-h="24">24 h</button><button data-h="72">3 Tage</button><button data-h="0" class="an">Alles</button>
@@ -127,7 +135,36 @@ const SKALA = [
   [ 30, "#ef4444"],   // rot
   [ 38, "#d946ef"]    // violett: extreme Hitze
 ];
+// Dieselben Stufen kräftiger, damit sie auf weißem Grund lesbar bleiben.
+const SKALA_HELL = ["#7e22ce", "#1d4ed8", "#0e7490", "#15803d", "#a16207", "#c2410c", "#b91c1c", "#a21caf"]
+  .map((f, i) => [SKALA[i][0], f]);
+const skala = () => document.documentElement.dataset.design === "hell" ? SKALA_HELL : SKALA;
+
+// Bereiche für Akku und Feuchte: unter "unten" und über "oben" wird gewarnt.
+const ZONEN = {
+  h: { unten: 40,  oben: 80,   einheit: "%", namen: ["Trocken", "Feuchte i. O.", "Sehr feucht"], farben: ["--trocken", "--gut", "--nass"] },
+  v: { unten: 3.5, oben: 4.25, einheit: "V", namen: ["Unterspannung", "Spannung i. O.", "Überspannung"], farben: ["--bat-tief", "--gut", "--bat-hoch"] }
+};
+function zone(key, wert) {
+  const z = ZONEN[key], i = wert < z.unten ? 0 : wert > z.oben ? 2 : 1;
+  return { name: z.namen[i], farbe: `var(${z.farben[i]})` };
+}
+
+// Trend: Vergleich mit der Messung etwa 30 Minuten davor (höchstens 2 Stunden alt).
+const TREND = { t: 0.3, h: 2, tau: 0.3, v: 0.02 };   // darunter gilt der Wert als gleichbleibend
+function trend(key) {
+  const letzte = daten[daten.length - 1];
+  if (!letzte || !Number.isFinite(letzte[key])) return null;
+  const frueher = daten.slice(0, -1).filter(m => Number.isFinite(m[key]) && letzte.zeit - m.zeit <= 7200000);
+  const vergleich = frueher.filter(m => letzte.zeit - m.zeit >= 29 * 60000).pop() || frueher[0];
+  if (!vergleich) return null;
+  const diff = letzte[key] - vergleich[key];
+  const pfeil = Math.abs(diff) < TREND[key] ? "→" : diff > 0 ? "↑" : "↓";
+  return { pfeil, diff, minuten: Math.round((letzte.zeit - vergleich.zeit) / 60000) };
+}
+
 function tempFarbe(t) {
+  const SKALA = skala();
   if (t <= SKALA[0][0]) return SKALA[0][1];
   for (let i = 1; i < SKALA.length; i++) {
     const [bis, f2] = SKALA[i], [von, f1] = SKALA[i - 1];
@@ -223,9 +260,20 @@ function zeigen() {
     $(id + "m").textContent = w.length ? `min ${zahl(Math.min(...w), n)} · max ${zahl(Math.max(...w), n)}` : "";
   };
   kachel("wT", "t", "°C", 1); kachel("wH", "h", "%", 0); kachel("wD", "tau", "°C", 1); kachel("wV", "v", "V", 2);
+  for (const [id, key, einheit, n] of [["wT", "t", "°C", 1], ["wH", "h", "%", 0], ["wD", "tau", "°C", 1], ["wV", "v", "V", 2]]) {
+    const r = trend(key), feld = $(id + "p");
+    feld.textContent = r ? r.pfeil : "";
+    feld.title = r ? `${r.diff > 0 ? "+" : ""}${zahl(r.diff, n)} ${einheit} in ${r.minuten} Minuten` : "";
+    feld.setAttribute("aria-label", r ? "Trend " + feld.title : "");
+  }
   $("wDm").textContent = letzte ? "Abstand zur Temperatur " + zahl(letzte.d, 1) + " °C" : "";
   $("wT").style.color = letzte ? tempFarbe(letzte.t) : "";
   $("wD").style.color = letzte && Number.isFinite(letzte.tau) ? tempFarbe(letzte.tau) : "";
+  for (const [id, key] of [["wH", "h"], ["wV", "v"]]) {
+    const z = letzte && Number.isFinite(letzte[key]) ? zone(key, letzte[key]) : null;
+    $(id).style.color = z ? z.farbe : "";
+    if (z) $(id + "m").textContent = z.name + " · " + $(id + "m").textContent;
+  }
   diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt (gestrichelt)", "--dew", 1, "°C"]], 2);
   diagramm("g2", "l2", sicht, [["h", "Feuchte", "--hum", 0, "%"]], 10);
   diagramm("g3", "l3", sicht, [["v", "Akku", "--bat", 2, "V"]], 0.2);
@@ -238,7 +286,7 @@ function zeigeStatus() {
   $("online").textContent = online ? "● Messung online" : "● Messung offline";
   $("online").classList.toggle("an", online);
   const warnung = online && aktuell.s !== "OK" ? STATUS[aktuell.s] || [String(aktuell.s), "#334155"] : null;
-  const [text, farbe] = hinweis ? [hinweis, "#334155"] : warnung || ["", ""];
+  const [text, farbe] = hinweis ? [hinweis, "#334155"] : warnung || ["", ""];  // weiße Schrift: Grund immer dunkel
   $("status").hidden = !text;
   $("status").textContent = text;
   $("status").style.background = farbe;
@@ -312,9 +360,18 @@ function diagramm(svgId, legId, werte, reihen, minSpanne) {
   svg.setAttribute("viewBox", `0 0 ${b} ${h}`);
   const alle = werte.flatMap(m => reihen.map(r => m[r[0]])).filter(Number.isFinite);
   const istTemp = key => key === "t" || key === "tau";
-  const legFarbe = (m, r) => !istTemp(r[0]) ? `var(${r[2]})` : m && Number.isFinite(m[r[0]]) ? tempFarbe(m[r[0]]) : "var(--text)";
+  const legFarbe = (m, r) => {
+    const da = m && Number.isFinite(m[r[0]]);
+    if (istTemp(r[0])) return da ? tempFarbe(m[r[0]]) : "var(--text)";
+    if (ZONEN[r[0]]) return da ? zone(r[0], m[r[0]]).farbe : "var(--text)";
+    return `var(${r[2]})`;
+  };
   const titel = m => reihen.map(r => `<span style="color:${legFarbe(m, r)}">${r[0] === "tau" ? "┄" : "●"} ${r[1]}${m && Number.isFinite(m[r[0]]) ? " " + zahl(m[r[0]], r[3]) + " " + r[4] : ""}</span>`).join(" &nbsp; ");
-  leg.innerHTML = titel(null);
+  // Ohne angetippten Punkt erklärt die Legende bei Akku und Feuchte die Farben.
+  const z = ZONEN[reihen[0][0]];
+  const grenze = w => String(w).replace(".", ",") + " " + (z && z.einheit);
+  leg.innerHTML = !z ? titel(null) : [`unter ${grenze(z.unten)}`, "i. O.", `über ${grenze(z.oben)}`]
+    .map((text, i) => `<span style="color:var(${z.farben[i]})">● ${text}</span>`).join(" &nbsp; ");
   if (!alle.length) { svg.innerHTML = `<text x="${b / 2}" y="${h / 2}" text-anchor="middle">Keine Werte</text>`; svg.onpointerdown = svg.onpointermove = null; return; }
   let min = Math.min(...alle), max = Math.max(...alle);
   const rand = Math.max((minSpanne - (max - min)) / 2, (max - min) * 0.05);
@@ -339,11 +396,18 @@ function diagramm(svgId, legId, werte, reihen, minSpanne) {
       vor = m.zeit;
     }
     let strich = `var(${farbe})`;
+    // Senkrechter Verlauf entlang der Werteachse: jede Höhe bekommt ihre Farbe.
+    let verlauf = null;
     if (istTemp(key)) {
-      // Senkrechter Verlauf entlang der Temperaturachse: jede Höhe bekommt ihre Farbe.
-      const unterste = SKALA[0][0], oberste = SKALA[SKALA.length - 1][0];
-      const stufen = SKALA.slice().reverse().map(([t, f]) => `<stop offset="${(oberste - t) / (oberste - unterste)}" stop-color="${f}"/>`).join("");
-      s += `<linearGradient id="verlauf-${key}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(oberste)}" y2="${y(unterste)}">${stufen}</linearGradient>`;
+      const farben = skala(), unterste = farben[0][0], oberste = farben[farben.length - 1][0];
+      verlauf = [oberste, unterste, farben.slice().reverse().map(([t, f]) => [(oberste - t) / (oberste - unterste), f])];
+    } else if (ZONEN[key]) {
+      const g = ZONEN[key], breite = g.oben - g.unten, [tief, gut, hoch] = g.farben.map(f => `var(${f})`);
+      verlauf = [g.oben + breite, g.unten - breite, [[0, hoch], [1 / 3, hoch], [1 / 3, gut], [2 / 3, gut], [2 / 3, tief], [1, tief]]];
+    }
+    if (verlauf) {
+      const stufen = verlauf[2].map(([o, f]) => `<stop offset="${o}" style="stop-color:${f}"/>`).join("");
+      s += `<linearGradient id="verlauf-${key}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(verlauf[0])}" y2="${y(verlauf[1])}">${stufen}</linearGradient>`;
       strich = `url(#verlauf-${key})`;
     }
     const art = key === "tau" ? 'stroke-width="1.5" stroke-dasharray="1 4" opacity=".85"' : 'stroke-width="2.5"';
@@ -360,6 +424,21 @@ function diagramm(svgId, legId, werte, reihen, minSpanne) {
     leg.innerHTML = kurz(m.zeit) + "<br>" + titel(m);
   };
 }
+
+// Gewähltes Design merken; ohne Wahl gilt die Einstellung des Geräts.
+function setzeDesign(name) {
+  document.documentElement.dataset.design = name;
+  document.querySelector('meta[name="theme-color"]').content = name === "hell" ? "#eef2f7" : "#0f172a";
+  $("design").textContent = name === "hell" ? "🌙" : "☀️";
+  $("design").setAttribute("aria-label", name === "hell" ? "Dunkles Design" : "Helles Design");
+}
+setzeDesign(speicher("datenloggerDesign") || (matchMedia("(prefers-color-scheme: light)").matches ? "hell" : "dunkel"));
+$("design").onclick = () => {
+  const name = document.documentElement.dataset.design === "hell" ? "dunkel" : "hell";
+  speicher("datenloggerDesign", name);
+  setzeDesign(name);
+  if (basis) zeigen();
+};
 
 function start() {
   $("einrichten").hidden = !!basis;
