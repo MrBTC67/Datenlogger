@@ -507,19 +507,30 @@ function fitteNtc(werte) {
   const R25 = Math.exp(mx - B * (my - 1 / 298.15));
   return { B, R25, mitB, spanne, n: p.length, temp: r => 1 / (1 / 298.15 + Math.log(r / R25) / B) - 273.15 };
 }
+// Ruhig ist ein Wert, wenn sich der SHT in den 5 Minuten davor um weniger als 0,15 °C geändert hat.
+// Beim Abkühlen hinkt der SHT dem NTC nach; diese Übergangswerte würden R25 und B verfälschen.
+function ruhigeWerte(werte) {
+  return werte.filter((m, i) => {
+    let min = m.t, max = m.t, j = i;
+    while (j > 0 && m.zeit - werte[j - 1].zeit <= 5.5 * 60000) { j--; min = Math.min(min, werte[j].t); max = Math.max(max, werte[j].t); }
+    return m.zeit - werte[j].zeit >= 4 * 60000 && max - min < 0.15;
+  });
+}
 function werteAus() {
-  const f = fitteNtc(daten);
+  const ruhig = ruhigeWerte(daten);
+  const f = fitteNtc(ruhig.length ? ruhig : daten);
   for (const m of daten) {
     m.n = f && m.r > 0 ? f.temp(m.r) : undefined;
     m.diff = Number.isFinite(m.n) ? m.n - m.t : undefined;
   }
   const letzte = daten[daten.length - 1];
   if (!f) { $("ergebnis").textContent = "Noch keine NTC-Werte in dieser Messreihe."; return; }
-  const abw = daten.map(m => m.diff).filter(Number.isFinite);
+  const abw = (ruhig.length ? ruhig : daten).map(m => m.diff).filter(Number.isFinite);
   const streuung = Math.sqrt(abw.reduce((s, d) => s + d * d, 0) / abw.length);
   $("ergebnis").textContent = `${letzte.ntc || "NTC ohne Namen"}: R25 = ${zahl(f.R25 / 1000, 3)} kΩ, B = ${f.B.toFixed(0)} K`
     + (f.mitB ? "" : ` (B angenommen, erst ${zahl(f.spanne, 1)} von 10 °C Spanne)`)
-    + ` · ${f.n} Messungen · mittlere Abweichung ${zahl(streuung, 2)} °C`;
+    + (ruhig.length ? ` · ${f.n} ruhige von ${daten.length} Messungen` : ` · vorläufig: noch keine ruhigen Werte (${f.n} Messungen)`)
+    + ` · mittlere Abweichung ${zahl(streuung, 2)} °C`;
 }
 $("umschalten").onclick = async () => {
   const neu = art === "kal" ? "logger" : "kal";
