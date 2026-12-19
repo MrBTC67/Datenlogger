@@ -21,6 +21,7 @@
   h1 { font-size:1.3rem; margin:4px 0 12px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
   #online { font-size:.8rem; font-weight:600; padding:4px 10px; border-radius:999px; background:var(--aus); color:var(--muted); }
   #online.an { background:var(--an-bg); color:var(--an-text); }
+  #wechsel { font-size:.8rem; color:var(--muted); }
   #design { margin-left:auto; min-width:44px; padding:6px 10px; font-size:1.1rem; }
   select, button, input { font:inherit; color:var(--text); background:var(--card);
          border:1px solid var(--line); border-radius:12px; padding:10px 12px; min-height:44px; }
@@ -68,7 +69,7 @@
 </head>
 <body>
 <main>
-  <h1>🌡️ Datenlogger <span id="online" hidden></span><button type="button" id="design"></button></h1>
+  <h1>🌡️ Datenlogger <span id="online" hidden></span><a id="wechsel" href="?pfad=Temp_Kal">Temp_Kal ansehen</a><button type="button" id="design"></button></h1>
 
   <form id="einrichten" class="karte" hidden>
     <h2>Datenbank-Adresse eintragen</h2>
@@ -87,7 +88,14 @@
       <button class="breit gefahr" id="wahlWeg" disabled>Ausgewählte löschen (0)</button>
       <div id="liste"></div>
     </details>
+    <div class="karte" id="geraet" hidden><div id="geraetText"></div><button class="breit" id="umschalten"></button></div>
     <div id="status" hidden></div>
+    <div class="karte" id="ntcKarte" hidden>
+      <h2>Neuer NTC</h2>
+      <form class="reihe" id="ntcForm"><input id="ntcName" placeholder="Name, z. B. NTC 3" maxlength="30" required><button>Neue Messreihe</button></form>
+      <div id="ntcMeldung" class="legende"></div>
+      <b id="ergebnis"></b>
+    </div>
     <div class="kacheln">
       <div class="kachel"><span>Temperatur</span><b id="wT">–</b><i id="wTp"></i><small id="wTm"></small></div>
       <div class="kachel"><span>Luftfeuchte</span><b id="wH">–</b><i id="wHp"></i><small id="wHm"></small></div>
@@ -98,6 +106,7 @@
       <button data-h="1">1 h</button><button data-h="4">4 h</button><button data-h="12">12 h</button><button data-h="24">24 h</button><button data-h="72">3 Tage</button><button data-h="0" class="an">Alles</button>
     </div>
     <div class="karte"><h2>Temperatur und Taupunkt (°C)</h2><div class="legende" id="l1"></div><svg id="g1"></svg></div>
+    <div class="karte" id="vergleich" hidden><h2>Abweichung NTC − SHT (°C)</h2><div class="legende" id="l4"></div><svg id="g4"></svg></div>
     <div class="karte"><h2>Luftfeuchte (%)</h2><div class="legende" id="l2"></div><svg id="g2"></svg></div>
     <div class="karte"><h2>Akkuspannung (V)</h2><div class="legende" id="l3"></div><svg id="g3"></svg></div>
     <div id="info"></div>
@@ -112,10 +121,12 @@
 <script>
 // Fest eingetragen, damit die Seite ohne Eingabe sofort Daten zeigt.
 const FIREBASE_URL = "https://wetterdaten-98f0f-default-rtdb.europe-west1.firebasedatabase.app/";
-const PFAD = "Datenlogger";
+// ?pfad=Temp_Kal zeigt den Vergleich SHT gegen NTC (Programm Temp_Kal.py).
+const KAL = new URLSearchParams(location.search).get("pfad") === "Temp_Kal";
+const PFAD = KAL ? "Temp_Kal" : "Datenlogger";
 const DARF_LOESCHEN = true;         // false blendet das Löschen aus
-const INTERVALL = 600000;           // wie der Logger: alle 10 Minuten
-const LUECKE = 25 * 60000;          // ab dieser Pause wird die Linie unterbrochen
+const INTERVALL = KAL ? 60000 : 600000;   // wie der Logger: 1 bzw. 10 Minuten
+const LUECKE = (KAL ? 3 : 25) * 60000;  // ab dieser Pause wird die Linie unterbrochen
 const $ = id => document.getElementById(id);
 const STATUS = {
   WARN:  ["⚠️ Taupunkt nahe – Optik beobachten", "#92400e"],
@@ -151,7 +162,7 @@ function zone(key, wert) {
 }
 
 // Trend: Vergleich mit der Messung etwa 30 Minuten davor (höchstens 2 Stunden alt).
-const TREND = { t: 0.3, h: 2, tau: 0.3, v: 0.02 };   // darunter gilt der Wert als gleichbleibend
+const TREND = { t: 0.3, h: 2, tau: 0.3, v: 0.02, n: 0.3 };   // darunter gilt der Wert als gleichbleibend
 function trend(key) {
   const letzte = daten[daten.length - 1];
   if (!letzte || !Number.isFinite(letzte[key])) return null;
@@ -237,8 +248,9 @@ async function laden() {
     hinweis = ""; geladen = true;
     daten = Object.entries(roh || {})
       .filter(([, m]) => m && Number.isFinite(m.t) && Number.isFinite(m.h))
-      .map(([k, m]) => ({ zeit: keyZeit(k), t: m.t, h: m.h, tau: m.t - m.d, d: m.d, v: m.v, s: m.s }))
+      .map(([k, m]) => ({ zeit: keyZeit(k), t: m.t, h: m.h, tau: m.t - m.d, d: m.d, v: m.v, s: m.s, r: m.r, ntc: m.ntc }))
       .sort((a, b) => a.zeit - b.zeit);
+    if (KAL) werteAus();
     zeigen();
     $("info").textContent = `${daten.length} ${daten.length === 1 ? "Messung" : "Messungen"} · geladen ${datum(geladenUm, { hour: "2-digit", minute: "2-digit" })} Uhr`;
   } catch (e) {
@@ -259,22 +271,27 @@ function zeigen() {
     $(id).textContent = Number.isFinite(jetzt) ? zahl(jetzt, n) + " " + einheit : "–";
     $(id + "m").textContent = w.length ? `min ${zahl(Math.min(...w), n)} · max ${zahl(Math.max(...w), n)}` : "";
   };
-  kachel("wT", "t", "°C", 1); kachel("wH", "h", "%", 0); kachel("wD", "tau", "°C", 1); kachel("wV", "v", "V", 2);
-  for (const [id, key, einheit, n] of [["wT", "t", "°C", 1], ["wH", "h", "%", 0], ["wD", "tau", "°C", 1], ["wV", "v", "V", 2]]) {
+  const zweite = KAL ? "n" : "tau";
+  kachel("wT", "t", "°C", 1); kachel("wH", "h", "%", 0); kachel("wD", zweite, "°C", 1); kachel("wV", "v", "V", 2);
+  for (const [id, key, einheit, n] of [["wT", "t", "°C", 1], ["wH", "h", "%", 0], ["wD", zweite, "°C", 1], ["wV", "v", "V", 2]]) {
     const r = trend(key), feld = $(id + "p");
     feld.textContent = r ? r.pfeil : "";
     feld.title = r ? `${r.diff > 0 ? "+" : ""}${zahl(r.diff, n)} ${einheit} in ${r.minuten} Minuten` : "";
     feld.setAttribute("aria-label", r ? "Trend " + feld.title : "");
   }
-  $("wDm").textContent = letzte ? "Abstand zur Temperatur " + zahl(letzte.d, 1) + " °C" : "";
+  $("wDm").textContent = !letzte ? "" : !KAL ? "Abstand zur Temperatur " + zahl(letzte.d, 1) + " °C"
+    : Number.isFinite(letzte.diff) ? "NTC − SHT " + zahl(letzte.diff, 2) + " °C" : "kein NTC-Wert";
   $("wT").style.color = letzte ? tempFarbe(letzte.t) : "";
-  $("wD").style.color = letzte && Number.isFinite(letzte.tau) ? tempFarbe(letzte.tau) : "";
+  $("wD").style.color = letzte && Number.isFinite(letzte[zweite]) ? tempFarbe(letzte[zweite]) : "";
   for (const [id, key] of [["wH", "h"], ["wV", "v"]]) {
     const z = letzte && Number.isFinite(letzte[key]) ? zone(key, letzte[key]) : null;
     $(id).style.color = z ? z.farbe : "";
     if (z) $(id + "m").textContent = z.name + " · " + $(id + "m").textContent;
   }
-  diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt (gestrichelt)", "--dew", 1, "°C"]], 2);
+  if (KAL) {
+    diagramm("g1", "l1", sicht, [["t", "SHT", "--temp", 2, "°C"], ["n", "NTC", "--bat", 2, "°C"]], 1);
+    diagramm("g4", "l4", sicht, [["diff", "NTC − SHT", "--hum", 2, "°C"]], 1);
+  } else diagramm("g1", "l1", sicht, [["t", "Temperatur", "--temp", 1, "°C"], ["tau", "Taupunkt (gestrichelt)", "--dew", 1, "°C"]], 2);
   diagramm("g2", "l2", sicht, [["h", "Feuchte", "--hum", 0, "%"]], 10);
   diagramm("g3", "l3", sicht, [["v", "Akku", "--bat", 2, "V"]], 0.2);
 }
@@ -359,7 +376,7 @@ function diagramm(svgId, legId, werte, reihen, minSpanne) {
   const b = svg.clientWidth || 320, h = 190, links = 38, rechts = 8, oben = 8, unten = 22;
   svg.setAttribute("viewBox", `0 0 ${b} ${h}`);
   const alle = werte.flatMap(m => reihen.map(r => m[r[0]])).filter(Number.isFinite);
-  const istTemp = key => key === "t" || key === "tau";
+  const istTemp = key => !KAL && (key === "t" || key === "tau");   // beim Vergleich feste Farben je Sensor
   const legFarbe = (m, r) => {
     const da = m && Number.isFinite(m[r[0]]);
     if (istTemp(r[0])) return da ? tempFarbe(m[r[0]]) : "var(--text)";
@@ -440,10 +457,85 @@ $("design").onclick = () => {
   if (basis) zeigen();
 };
 
+if (KAL) {
+  $("vergleich").hidden = $("ntcKarte").hidden = false;
+  $("wechsel").href = location.pathname; $("wechsel").textContent = "Datenlogger ansehen";
+  $("g1").closest(".karte").querySelector("h2").textContent = "Temperatur SHT und NTC (°C)";
+  $("wT").parentElement.querySelector("span").textContent = "SHT";
+  $("wD").parentElement.querySelector("span").textContent = "NTC";
+}
+// Messart des Geräts: Es liest sie bei jedem Aufwachen (Programm Temp_Kal.py).
+const STEUERUNG = "Steuerung/Datenlogger_modus.json", NTC_AUFTRAG = "Steuerung/ntc.json";
+const ARTEN = { logger: "Datenlogger", kal: "Temp_Kal" };
+let art = "logger";
+async function zeigeArt() {
+  try {
+    art = (await hole(STEUERUNG)) === "kal" ? "kal" : "logger";
+  } catch (e) { $("geraet").hidden = true; return; }
+  $("geraet").hidden = false;
+  $("geraetText").textContent = "Gerät ist eingestellt auf: " + ARTEN[art];
+  $("umschalten").textContent = "Gerät auf " + ARTEN[art === "kal" ? "logger" : "kal"] + " umschalten";
+}
+async function schreibe(pfad, wert) {
+  const r = await fetch(basis.replace(/\/+$/, "") + "/" + pfad, { method: "PUT", body: JSON.stringify(wert) });
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "Die Datenbank erlaubt das Schreiben nicht" : "Firebase HTTP " + r.status);
+}
+// Neuer NTC: Der Zeitpunkt hinter dem Namen sorgt dafür, dass jeder Auftrag eine neue Messreihe beginnt.
+$("ntcForm").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("ntcName").value.replace(/[|:]/g, " ").trim();
+  if (!name) return;
+  try {
+    await schreibe(NTC_AUFTRAG, name + "|" + Date.now());
+    $("ntcMeldung").textContent = `Gemerkt: „${name}“. Die neue Messreihe beginnt beim nächsten Aufwachen (bis 1 Minute).`;
+  } catch (f) { $("ntcMeldung").textContent = "Fehlgeschlagen: " + f.message; }
+};
+
+// Kennwerte des NTC aus Widerstand und SHT-Temperatur: 1/T = 1/298,15 + ln(R/R25)/B.
+// Erst ab 10 °C Temperaturspanne lässt sich auch B bestimmen, sonst bleibt B = 3950.
+function fitteNtc(werte) {
+  const p = werte.filter(m => m.r > 0).map(m => ({ x: Math.log(m.r), y: 1 / (m.t + 273.15), t: m.t }));
+  if (!p.length) return null;
+  const mittel = f => p.reduce((s, q) => s + f(q), 0) / p.length;
+  const mx = mittel(q => q.x), my = mittel(q => q.y);
+  const spanne = Math.max(...p.map(q => q.t)) - Math.min(...p.map(q => q.t));
+  let B = 3950, mitB = false;
+  if (spanne >= 10) {
+    const steigung = mittel(q => (q.x - mx) * (q.y - my)) / mittel(q => (q.x - mx) ** 2);
+    if (steigung > 0) { B = 1 / steigung; mitB = true; }
+  }
+  const R25 = Math.exp(mx - B * (my - 1 / 298.15));
+  return { B, R25, mitB, spanne, n: p.length, temp: r => 1 / (1 / 298.15 + Math.log(r / R25) / B) - 273.15 };
+}
+function werteAus() {
+  const f = fitteNtc(daten);
+  for (const m of daten) {
+    m.n = f && m.r > 0 ? f.temp(m.r) : undefined;
+    m.diff = Number.isFinite(m.n) ? m.n - m.t : undefined;
+  }
+  const letzte = daten[daten.length - 1];
+  if (!f) { $("ergebnis").textContent = "Noch keine NTC-Werte in dieser Messreihe."; return; }
+  const abw = daten.map(m => m.diff).filter(Number.isFinite);
+  const streuung = Math.sqrt(abw.reduce((s, d) => s + d * d, 0) / abw.length);
+  $("ergebnis").textContent = `${letzte.ntc || "NTC ohne Namen"}: R25 = ${zahl(f.R25 / 1000, 3)} kΩ, B = ${f.B.toFixed(0)} K`
+    + (f.mitB ? "" : ` (B angenommen, erst ${zahl(f.spanne, 1)} von 10 °C Spanne)`)
+    + ` · ${f.n} Messungen · mittlere Abweichung ${zahl(streuung, 2)} °C`;
+}
+$("umschalten").onclick = async () => {
+  const neu = art === "kal" ? "logger" : "kal";
+  $("umschalten").disabled = true;
+  try {
+    await schreibe(STEUERUNG, neu);
+    location.href = neu === "kal" ? "?pfad=Temp_Kal" : location.pathname;
+  } catch (e) {
+    $("geraetText").textContent = "Umschalten fehlgeschlagen: " + e.message;
+    $("umschalten").disabled = false;
+  }
+};
 function start() {
   $("einrichten").hidden = !!basis;
   $("seite").hidden = !basis;
-  if (basis) laden();
+  if (basis) { laden(); zeigeArt(); }
 }
 $("einrichten").onsubmit = e => {
   e.preventDefault();
@@ -451,7 +543,7 @@ $("einrichten").onsubmit = e => {
   speicher("datenloggerUrl", basis);
   start();
 };
-$("neu").onclick = laden;
+$("neu").onclick = () => { laden(); zeigeArt(); };
 $("sitzung").onchange = () => { daten = []; laden(); };
 $("alleWahl").onclick = () => {
   const alle = reihen.every(n => auswahl.has(n));
