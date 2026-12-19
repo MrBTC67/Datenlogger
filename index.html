@@ -75,11 +75,13 @@
   .eintrag { text-align:left; }
   #wechsel { display:inline-flex; align-items:center; min-height:44px; padding:6px 14px; font-size:.85rem;
              color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:12px; text-decoration:none; }
+  #geraet .reihe { margin:8px 0 0; }
+  #geraet .reihe > * { flex:1 1 0; min-width:0; justify-content:center; text-align:center; font-size:.9rem; }
 </style>
 </head>
 <body>
 <main>
-  <h1>🌡️ Datenlogger <span id="online" hidden></span><a id="wechsel" href="?pfad=Temp_Kal">Temp_Kal ansehen</a><button type="button" id="design"></button></h1>
+  <h1>🌡️ Datenlogger <span id="online" hidden></span><button type="button" id="design"></button></h1>
 
   <form id="einrichten" class="karte" hidden>
     <h2>Datenbank-Adresse eintragen</h2>
@@ -92,13 +94,16 @@
       <select id="sitzung" aria-label="Datei öffnen"></select>
       <button id="neu" aria-label="Neu laden">↻</button>
     </div>
+    <div class="karte" id="geraet">
+      <div id="geraetText"></div>
+      <div class="reihe"><button type="button" id="umschalten" hidden></button><a id="wechsel" href="?pfad=Temp_Kal">Temp_Kal ansehen</a></div>
+    </div>
     <details class="karte" id="loeschen" hidden>
       <summary>🗑️ Dateien löschen</summary>
       <button class="breit" id="alleWahl">Alle auswählen</button>
       <button class="breit gefahr" id="wahlWeg" disabled>Ausgewählte löschen (0)</button>
       <div id="liste"></div>
     </details>
-    <div class="karte" id="geraet" hidden><div id="geraetText"></div><button class="breit" id="umschalten"></button></div>
     <div id="status" hidden></div>
     <div class="karte" id="ntcKarte" hidden>
       <h2>Neuer NTC</h2>
@@ -481,8 +486,8 @@ let art = "logger";
 async function zeigeArt() {
   try {
     art = (await hole(STEUERUNG)) === "kal" ? "kal" : "logger";
-  } catch (e) { $("geraet").hidden = true; return; }
-  $("geraet").hidden = false;
+  } catch (e) { $("umschalten").hidden = true; $("geraetText").textContent = ""; return; }
+  $("umschalten").hidden = false;
   $("geraetText").textContent = "Gerät ist eingestellt auf: " + ARTEN[art];
   $("umschalten").textContent = "Gerät auf " + ARTEN[art === "kal" ? "logger" : "kal"] + " umschalten";
 }
